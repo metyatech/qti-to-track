@@ -59,7 +59,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@metyatech/track-tcm-api-client": "git+https://github.com/metyatech/track-tcm-api-client.git#395e09fcb007d50d323873bd57f5e4ba43493618",
+    "@metyatech/track-tcm-api-client": "git+https://github.com/metyatech/track-tcm-api-client.git#a43be628efa4990baa8fd5ee9126752ca4ca5e28",
     "@xmldom/xmldom": "^0.9.11",
     "commander": "^14.0.3",
     "fast-xml-parser": "^5.8.0",
