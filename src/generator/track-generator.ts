@@ -180,12 +180,25 @@ function toQuestionPayload(item: ParsedQtiItem): TrackQuestionPayload {
   return basePayload;
 }
 
-export function toTrackPayloads(parsed: ParsedQtiPackage, options: { materialType?: string; materialTitle?: string } = {}): {
+export interface TrackPayloadOptions {
+  materialType?: string;
+  materialTitle?: string;
+  unlimitedAssessment?: boolean;
+}
+
+export function toTrackPayloads(parsed: ParsedQtiPackage, options: TrackPayloadOptions = {}): {
   materialDraft: TrackMaterialDraft;
   questions: TrackQuestionPayload[];
 } {
+  if (options.unlimitedAssessment && isPositiveFiniteNumber(parsed.assessment.timeLimitSeconds)) {
+    throw new Error(
+      'unlimitedAssessment conflicts with finite assessment time; remove the flag or the assessment time limit.',
+    );
+  }
   const questions = parsed.items.map(toQuestionPayload);
-  const totalSeconds = estimateMaterialTimeLimitSeconds(parsed);
+  const totalSeconds = options.unlimitedAssessment
+    ? 90 * 60
+    : estimateMaterialTimeLimitSeconds(parsed);
 
   const materialDraft: TrackMaterialDraft = {
     title: options.materialTitle ?? parsed.assessment.title ?? parsed.assessment.identifier,

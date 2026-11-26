@@ -28,6 +28,14 @@ async function runPublishFromDir(qtiDir: string, args: string[]) {
 }
 
 describe('publish CLI', () => {
+  it('documents the unlimited assessment flag in both command help surfaces', async () => {
+    const payloadHelp = await execFileAsync(process.execPath, [cliPath, 'payload', '--help'], { cwd: repoRoot });
+    const publishHelp = await execFileAsync(process.execPath, [cliPath, 'publish', '--help'], { cwd: repoRoot });
+
+    expect(payloadHelp.stdout).toContain('--unlimited-assessment');
+    expect(publishHelp.stdout).toContain('--unlimited-assessment');
+  });
+
   it('fails closed on an invalid existing track-map before making Track API requests', async () => {
     const dir = await mkdtemp(join(tmpdir(), `qti-to-track-invalid-map-${process.pid}-`));
     const trackMapPath = join(dir, 'track-map.yaml');

@@ -76,6 +76,7 @@ The output directory is created automatically if it doesn't exist. The output is
 | `--output <file>` | yes | Output JSON file path |
 | `--upload-images` | no | Upload local images to Track API and replace paths with remote URLs |
 | `--material-type <type>` | no | Track material type (default: `others`) |
+| `--unlimited-assessment` | no | Use the selected 90-minute Track duration for an unlimited assessment; rejected when QTI has a finite assessment time limit |
 | `--appspace <id>` | no | Track appspace ID (required for `--upload-images`) |
 | `--authorization <token>`| no | Track authorization header (optional) |
 | `--cookie <cookie>`| no | Track cookie header (optional) |
@@ -120,6 +121,7 @@ qti-to-track publish --qti-dir ./my-qti-package --yes --track-map ./track-map.ya
 | `--no-track-map` | no | Disable all track-map read/write. Cannot be combined with `--track-map` |
 | `--material-title <title>` | no | Override QTI assessment title for the Track material |
 | `--material-type <type>` | no | Track material type (default: `others`) |
+| `--unlimited-assessment` | no | Use the selected 90-minute Track duration for an unlimited assessment; rejected when QTI has a finite assessment time limit |
 | `--no-material` | no | Publish questions only; skip material creation and release |
 | `--adopt-existing-by-title` | no | For track-map-unmapped items only: adopt a matching existing question/material by exact title and update it during real publish (bootstrap aid). Off by default |
 | `--check-existing` | no | For track-map-unmapped items only: check exact-title duplicates and fail closed if any are found; also runs during dry-run and requires Track credentials |

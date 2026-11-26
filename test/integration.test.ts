@@ -9,7 +9,7 @@ const testDir = dirname(fileURLToPath(import.meta.url));
 const fixtureDir = resolve(testDir, 'fixtures/canonical-qti');
 const movieTicketRichContentFixture = resolve(testDir, 'fixtures/movie-ticket-rich-content.qti.xml');
 
-function buildChoiceItemXml(identifier: string, maxTime: string): string {
+function buildChoiceItemXml(identifier: string, maxTime?: string): string {
   return `
     <assessmentItem identifier="${identifier}" title="${identifier}">
       <itemBody>
@@ -18,7 +18,7 @@ function buildChoiceItemXml(identifier: string, maxTime: string): string {
           <simpleChoice identifier="A">A</simpleChoice>
         </choiceInteraction>
       </itemBody>
-      <timeLimits maxTime="${maxTime}" />
+      ${maxTime === undefined ? '' : `<timeLimits maxTime="${maxTime}" />`}
     </assessmentItem>
   `;
 }
@@ -343,5 +343,80 @@ describe('integration: canonical QTI fixtures', () => {
       'ITEM-2': buildChoiceItemXml('ITEM-2', '59'),
       'ITEM-3': buildChoiceItemXml('ITEM-3', '6'),
     })).toBe(3);
+  });
+
+  it('uses the selected 90-minute assessment duration when unlimited is explicit', () => {
+    const assessmentXml = `
+      <assessmentTest identifier="A-UNLIMITED" title="Unlimited Assessment">
+        <testPart identifier="TP-1">
+          <assessmentSection identifier="SEC-1">
+            <assessmentItemRef identifier="ITEM-1" href="item1.xml" />
+            <assessmentItemRef identifier="ITEM-2" href="item2.xml" />
+          </assessmentSection>
+        </testPart>
+      </assessmentTest>
+    `;
+    const parsed = parseQtiPackageFromXml({
+      assessmentXml,
+      itemXmlByIdentifier: {
+        'ITEM-1': buildChoiceItemXml('ITEM-1'),
+        'ITEM-2': buildChoiceItemXml('ITEM-2'),
+      },
+    });
+    const original = structuredClone(parsed);
+
+    expect(toTrackPayloads(parsed, { unlimitedAssessment: true }).materialDraft.basicTimeMinutes).toBe(90);
+    expect(toTrackPayloads(parsed).materialDraft.basicTimeMinutes).toBe(2);
+    expect(parsed).toEqual(original);
+  });
+
+  it.each([1, 12])('keeps the selected 90-minute duration for %i items', (itemCount) => {
+    const refs = Array.from({ length: itemCount }, (_, index) =>
+      `<assessmentItemRef identifier="ITEM-${index + 1}" href="item${index + 1}.xml" />`,
+    ).join('\n');
+    const itemXmlByIdentifier = Object.fromEntries(
+      Array.from({ length: itemCount }, (_, index) => [
+        `ITEM-${index + 1}`,
+        buildChoiceItemXml(`ITEM-${index + 1}`),
+      ]),
+    );
+    const parsed = parseQtiPackageFromXml({
+      assessmentXml: `<assessmentTest identifier="A" title="A"><testPart identifier="TP"><assessmentSection identifier="SEC">${refs}</assessmentSection></testPart></assessmentTest>`,
+      itemXmlByIdentifier,
+    });
+
+    expect(toTrackPayloads(parsed, { unlimitedAssessment: true }).materialDraft.basicTimeMinutes).toBe(90);
+  });
+
+  it('uses 90 minutes for explicit unlimited despite finite item times', () => {
+    const assessmentXml = `<assessmentTest identifier="A" title="A"><testPart identifier="TP"><assessmentSection identifier="SEC"><assessmentItemRef identifier="ITEM-1" href="item1.xml"/><assessmentItemRef identifier="ITEM-2" href="item2.xml"/></assessmentSection></testPart></assessmentTest>`;
+    const itemXmlByIdentifier = {
+      'ITEM-1': buildChoiceItemXml('ITEM-1', '60'),
+      'ITEM-2': buildChoiceItemXml('ITEM-2', '180'),
+    };
+    const parsed = parseQtiPackageFromXml({ assessmentXml, itemXmlByIdentifier });
+
+    expect(toTrackPayloads(parsed, { unlimitedAssessment: true }).materialDraft.basicTimeMinutes).toBe(90);
+    expect(toTrackPayloads(parsed).materialDraft.basicTimeMinutes).toBe(4);
+  });
+
+  it.each([[180, 3], [181, 4]])('keeps finite assessment limit %i seconds at %i minutes without the flag', (seconds, expectedMinutes) => {
+    const assessmentXml = `<assessmentTest identifier="A" title="A"><testPart identifier="TP"><timeLimits maxTime="${seconds}"/><assessmentSection identifier="SEC"><assessmentItemRef identifier="ITEM-1" href="item1.xml"/></assessmentSection></testPart></assessmentTest>`;
+    const parsed = parseQtiPackageFromXml({
+      assessmentXml,
+      itemXmlByIdentifier: { 'ITEM-1': buildChoiceItemXml('ITEM-1') },
+    });
+
+    expect(toTrackPayloads(parsed).materialDraft.basicTimeMinutes).toBe(expectedMinutes);
+  });
+
+  it('rejects explicit unlimited when the assessment also has a finite test-level limit', () => {
+    const assessmentXml = `<assessmentTest identifier="A" title="A"><testPart identifier="TP"><timeLimits maxTime="180"/><assessmentSection identifier="SEC"><assessmentItemRef identifier="ITEM-1" href="item1.xml"/></assessmentSection></testPart></assessmentTest>`;
+    const parsed = parseQtiPackageFromXml({
+      assessmentXml,
+      itemXmlByIdentifier: { 'ITEM-1': buildChoiceItemXml('ITEM-1') },
+    });
+
+    expect(() => toTrackPayloads(parsed, { unlimitedAssessment: true })).toThrow(/unlimitedAssessment.*finite assessment time/i);
   });
 });

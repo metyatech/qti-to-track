@@ -61,13 +61,17 @@ program
   .requiredOption('--output <file>', 'output JSON file path')
   .option('--upload-images', 'upload local images to Track API and replace paths with remote URLs', false)
   .option('--material-type <type>', 'Track material type (default: others)', 'others')
+  .option('--unlimited-assessment', 'use the selected 90-minute Track duration for an unlimited assessment', false)
   .option('--appspace <appspace>', 'Track appspace ID (required for --upload-images)')
   .option('--authorization <token>', 'Track authorization header (optional)')
   .option('--cookie <cookie>', 'Track cookie header (optional)')
   .option('--base-url <url>', 'Track base URL', 'https://tracks.dev')
   .action(async (options) => {
     const parsedQti = await loadQtiPackage(options.qtiDir);
-    let payload = toTrackPayloads(parsedQti, { materialType: options.materialType });
+    let payload = toTrackPayloads(parsedQti, {
+      materialType: options.materialType,
+      unlimitedAssessment: options.unlimitedAssessment,
+    });
 
     if (options.uploadImages) {
       if (!options.appspace || (!options.authorization && !options.cookie)) {
@@ -106,6 +110,7 @@ program
   .option('--no-track-map', 'disable all track-map read/write')
   .option('--material-title <title>', 'override QTI assessment title for Track material')
   .option('--material-type <type>', 'Track material type (default: others)', 'others')
+  .option('--unlimited-assessment', 'use the selected 90-minute Track duration for an unlimited assessment', false)
   .option('--no-material', 'publish questions only; skip material and release creation')
   .option('--yes', 'actually execute the publish (otherwise performs a dry-run)', false)
   .option('--json', 'print JSON output of the result', false)
@@ -183,6 +188,7 @@ program
       let payload = toTrackPayloads(parsedQti, {
         materialTitle: options.materialTitle,
         materialType: options.materialType,
+        unlimitedAssessment: options.unlimitedAssessment,
       });
 
       // 3. Upload images if requested
