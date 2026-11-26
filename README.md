@@ -177,10 +177,15 @@ The generated `payload` JSON contains two top-level keys:
 
 During `publish`, created Track question IDs are used to build the API `TrackMaterialPayload` with `questionIds: number[]` and `materialTypes: string[]`.
 
-`materialDraft.basicTimeMinutes` is derived from package-level QTI `timeLimits maxTime` when the
-assessment, test part, or assessment section defines one. If the package has no package-level
-time limit, it falls back to the existing behavior of summing item-level time limits and
-rounding up to minutes.
+Without `--unlimited-assessment`, `materialDraft.basicTimeMinutes` uses a finite QTI time limit
+defined on the assessment, test part, or assessment section. If none is defined, it sums item-level
+time limits, using 60 seconds for each item without a limit, then rounds up to minutes.
+
+Use `--unlimited-assessment` when the source assessment has no time limit and its time is
+unlimited. Track cannot represent unlimited time, so qti-to-track uses the selected fixed duration
+of 90 minutes for the material, regardless of item count or item-level time limits. The flag is
+rejected if QTI defines a finite time limit on the assessment, test part, or assessment section;
+finite item-level limits do not conflict with the flag and do not change the 90-minute duration.
 
 Question kinds map as follows:
 
