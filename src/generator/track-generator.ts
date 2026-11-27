@@ -4,6 +4,7 @@ import type {
   ParsedQtiPackage,
   TrackMaterialDraft,
 } from '../types.js';
+import { validateScoreCap } from 'qti-xml-core';
 import type {
   TrackBlankPayload,
   TrackChoicePayload,
@@ -81,30 +82,61 @@ function escapeHtmlText(value: string): string {
     .replace(/>/gu, '&gt;');
 }
 
-function rubricToHtmlParagraph(rubric: string): string {
+function rubricToHtmlParagraph(rubric: string, examples: readonly string[] = []): string {
   const text = rubric.replace(/\[(\d+)\]/gu, '[$1点]');
-  return `<p>${escapeHtmlText(text).replace(/\r?\n/gu, '<br />')}</p>`;
+  const paragraph = `<p>${escapeHtmlText(text).replace(/\r?\n/gu, '<br />')}</p>`;
+  if (examples.length === 0) {
+    return paragraph;
+  }
+
+  const listItems = examples.map((example) => `<li>${escapeHtmlText(example)}</li>`).join('');
+  return [
+    '<div>',
+    paragraph,
+    '<ul>',
+    '<li>具体例（これらに限らない）',
+    `<ul>${listItems}</ul>`,
+    '</li>',
+    '</ul>',
+    '</div>',
+  ].join('\n');
 }
 
 function formatMaxScore(maxScore: number): string {
   return Number.isInteger(maxScore) ? String(maxScore) : String(maxScore);
 }
 
-function buildScoringFooter(item: ParsedQtiItem): string | undefined {
+function buildScoringFooter(item: ParsedQtiItem, scoreCap?: number): string | undefined {
+  if (scoreCap !== undefined) {
+    validateScoreCap(scoreCap);
+  }
+
   const rubric = item.scorerRubric
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .map(rubricToHtmlParagraph)
+    .map((line, index) => ({
+      line: line.trim(),
+      examples: item.scorerRubricExamples?.[index] ?? [],
+    }))
+    .filter(({ line }) => line.length > 0)
+    .map(({ line, examples }) => rubricToHtmlParagraph(line, examples))
     .join('\n');
   const maxScore = item.maxScore === undefined ? undefined : formatMaxScore(item.maxScore);
-  if (rubric.length === 0 && maxScore === undefined) {
+  if (rubric.length === 0 && maxScore === undefined && scoreCap === undefined) {
     return undefined;
   }
 
   const summary = maxScore === undefined
     ? '採点基準'
     : `採点基準（最大点: ${maxScore}点）`;
-  const body = rubric.length > 0 ? rubric : `<p>${escapeHtmlText(`最大点: ${maxScore}点`)}</p>`;
+  const bodyParts = rubric.length > 0
+    ? [rubric]
+    : maxScore === undefined
+      ? []
+      : [`<p>${escapeHtmlText(`最大点: ${maxScore}点`)}</p>`];
+  if (scoreCap !== undefined) {
+    const notice = `合計得点が${scoreCap}点を超えた場合は、評点を${scoreCap}点とします。`;
+    bodyParts.push(`<p>${escapeHtmlText(notice)}</p>`);
+  }
+  const body = bodyParts.join('\n');
 
   return [
     '<details>',
@@ -116,8 +148,8 @@ function buildScoringFooter(item: ParsedQtiItem): string | undefined {
   ].join('\n');
 }
 
-function appendScoringFooter(content: string, item: ParsedQtiItem): string {
-  const footer = buildScoringFooter(item);
+function appendScoringFooter(content: string, item: ParsedQtiItem, scoreCap?: number): string {
+  const footer = buildScoringFooter(item, scoreCap);
   if (footer === undefined) {
     return content;
   }
@@ -141,7 +173,11 @@ function estimateMaterialTimeLimitSeconds(parsed: ParsedQtiPackage): number {
   return parsed.items.reduce((sum, item) => sum + estimateItemTimeLimitSeconds(item), 0);
 }
 
-function toQuestionPayload(item: ParsedQtiItem): TrackQuestionPayload {
+function toQuestionPayload(item: ParsedQtiItem, scoreCap?: number): TrackQuestionPayload {
+  if (scoreCap !== undefined) {
+    validateScoreCap(scoreCap);
+  }
+
   if (item.interactionType === 'text-entry') {
     assertTrackSafeClozeBlanks(item);
   }
@@ -151,6 +187,7 @@ function toQuestionPayload(item: ParsedQtiItem): TrackQuestionPayload {
       ? ensureClozePlaceholders(item.prompt, item.blanks)
       : item.prompt,
     item,
+    scoreCap,
   );
   const basePayload: TrackQuestionPayload = {
     title: item.title,
@@ -190,12 +227,19 @@ export function toTrackPayloads(parsed: ParsedQtiPackage, options: TrackPayloadO
   materialDraft: TrackMaterialDraft;
   questions: TrackQuestionPayload[];
 } {
+  const scoreCap = parsed.assessment.scoreCap;
+  if (scoreCap !== undefined) {
+    validateScoreCap(scoreCap);
+  }
+
   if (options.unlimitedAssessment && isPositiveFiniteNumber(parsed.assessment.timeLimitSeconds)) {
     throw new Error(
       'unlimitedAssessment conflicts with finite assessment time; remove the flag or the assessment time limit.',
     );
   }
-  const questions = parsed.items.map(toQuestionPayload);
+  const questions = parsed.items.map((item, index) =>
+    toQuestionPayload(item, index === 0 ? scoreCap : undefined),
+  );
   const totalSeconds = options.unlimitedAssessment
     ? 90 * 60
     : estimateMaterialTimeLimitSeconds(parsed);

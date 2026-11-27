@@ -98,6 +98,86 @@ describe('integration: canonical QTI fixtures', () => {
     expect(content).not.toContain('<p>[1点] Use <tag>');
   });
 
+  it('keeps the raw rubric maximum and appends one assessment cap notice to the first question footer', () => {
+    const criteria = Array.from({ length: 12 }, (_, index) => {
+      const criterion = `<p>[10] criterion ${index + 1}</p>`;
+      return index === 0 || index === 2
+        ? `${criterion}<ul class="scoring-examples"><li>例 ${index + 1} &amp; &lt;tag&gt;</li></ul>`
+        : criterion;
+    }).join('');
+    const parsed = parseQtiPackageFromXml({
+      assessmentXml: `<qti-assessment-test xmlns="http://www.imsglobal.org/xsd/imsqtiasi_v3p0" identifier="CAPPED"><qti-outcome-declaration identifier="SCORE_CAP" cardinality="single" base-type="float"><qti-default-value><qti-value>80</qti-value></qti-default-value></qti-outcome-declaration><qti-test-part><qti-assessment-section><qti-assessment-item-ref identifier="FIRST" href="first.xml"/><qti-assessment-item-ref identifier="SECOND" href="second.xml"/></qti-assessment-section></qti-test-part></qti-assessment-test>`,
+      itemXmlByIdentifier: {
+        FIRST: `<qti-assessment-item xmlns="http://www.imsglobal.org/xsd/imsqtiasi_v3p0" identifier="FIRST" title="First"><qti-outcome-declaration identifier="MAXSCORE" cardinality="single" base-type="float"><qti-default-value><qti-value>120</qti-value></qti-default-value></qti-outcome-declaration><qti-item-body><qti-rubric-block view="scorer">${criteria}</qti-rubric-block><qti-extended-text-interaction response-identifier="RESPONSE"/></qti-item-body></qti-assessment-item>`,
+        SECOND: '<assessmentItem identifier="SECOND" title="Second"><itemBody><p>Second item</p><extendedTextInteraction responseIdentifier="RESPONSE"/><rubricBlock view="scorer"><p>[1] Second criterion</p></rubricBlock></itemBody></assessmentItem>',
+      },
+    });
+    const payload = toTrackPayloads(parsed);
+    const first = payload.questions[0]!;
+    const second = payload.questions[1]!;
+
+    expect(parsed.assessment.scoreCap).toBe(80);
+    expect(parsed.items[0]?.scorerRubric).toHaveLength(12);
+    expect(parsed.items[0]?.scorerRubricExamples).toEqual([
+      ['例 1 & <tag>'], [], ['例 3 & <tag>'], ...Array.from({ length: 9 }, () => []),
+    ]);
+    expect(first.content).toContain('<summary><strong>採点基準（最大点: 120点）</strong></summary>');
+    expect(first.content).toContain('<p>[10点] criterion 12</p>');
+    expect(first.content).toContain('<p>合計得点が80点を超えた場合は、評点を80点とします。</p>');
+    expect(first.content?.match(/合計得点が80点を超えた場合は、評点を80点とします。/gu)).toHaveLength(1);
+    expect(first.content?.endsWith('<p>合計得点が80点を超えた場合は、評点を80点とします。</p>\n\n</details>')).toBe(true);
+    expect(second.content).not.toContain('合計得点');
+    expect(payload.materialDraft).not.toHaveProperty('scoreCap');
+    expect(first).not.toHaveProperty('scoreCap');
+  });
+
+  it('uses a footer-only cap notice when the first question has no rubric or maximum score', () => {
+    const parsed = parseQtiPackageFromXml({
+      assessmentXml: '<qti-assessment-test xmlns="http://www.imsglobal.org/xsd/imsqtiasi_v3p0" identifier="CAP"><qti-outcome-declaration identifier="SCORE_CAP" cardinality="single" base-type="float"><qti-default-value><qti-value>60</qti-value></qti-default-value></qti-outcome-declaration><qti-test-part><qti-assessment-section><qti-assessment-item-ref identifier="NO-RUBRIC" href="item.xml"/></qti-assessment-section></qti-test-part></qti-assessment-test>',
+      itemXmlByIdentifier: { 'NO-RUBRIC': '<assessmentItem identifier="NO-RUBRIC" title="No rubric"><itemBody><p>Question</p><extendedTextInteraction responseIdentifier="RESPONSE"/></itemBody></assessmentItem>' },
+    });
+    const content = toTrackPayloads(parsed).questions[0]?.content;
+
+    expect(content).toContain('<details>\n<summary><strong>採点基準</strong></summary>');
+    expect(content).toContain('<p>合計得点が60点を超えた場合は、評点を60点とします。</p>');
+    expect(content).not.toContain('undefined点');
+  });
+
+  it('validates optional caps through the public payload generator', () => {
+    const parsed = parseQtiPackageFromXml({
+      assessmentXml: '<assessmentTest identifier="DIRECT"><testPart><assessmentSection><assessmentItemRef identifier="ITEM" href="item.xml"/></assessmentSection></testPart></assessmentTest>',
+      itemXmlByIdentifier: { ITEM: '<assessmentItem identifier="ITEM" title="Question"><itemBody><p>Question</p><extendedTextInteraction responseIdentifier="RESPONSE"/></itemBody></assessmentItem>' },
+    });
+    for (const invalid of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Number.POSITIVE_INFINITY, '80', null]) {
+      expect(() => toTrackPayloads({
+        ...parsed,
+        assessment: { ...parsed.assessment, scoreCap: invalid as number },
+      })).toThrow(/scoreCap must be a positive safe integer/);
+    }
+    expect(toTrackPayloads(parsed).questions[0]).toStrictEqual({
+      title: 'Question',
+      questionKind: 3,
+      status: 2,
+      content: '<p>Question</p>',
+      howToSolve: '',
+      quizCategories: [99],
+      availableApps: ['training'],
+    });
+    const question = toTrackPayloads({
+      ...parsed,
+      assessment: { ...parsed.assessment, scoreCap: 60 },
+    }).questions[0];
+    expect(question).toStrictEqual({
+      title: 'Question',
+      questionKind: 3,
+      status: 2,
+      content: '<p>Question</p>\n\n<hr />\n\n<details>\n<summary><strong>採点基準</strong></summary>\n\n<p>合計得点が60点を超えた場合は、評点を60点とします。</p>\n\n</details>',
+      howToSolve: '',
+      quizCategories: [99],
+      availableApps: ['training'],
+    });
+  });
+
   it('preserves QTI inline line breaks in Track question payloads', () => {
     const assessmentXml = `
       <assessmentTest identifier="inline-br-assessment" title="Inline Line Breaks">

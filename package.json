@@ -20,6 +20,9 @@
     "verify": "npm run test && npm run build",
     "prepare": "npm run build"
   },
+  "allowScripts": {
+    "qti-xml-core@0.1.4": true
+  },
   "keywords": [
     "qti",
     "track",
@@ -64,6 +67,7 @@
     "commander": "^14.0.3",
     "fast-xml-parser": "^5.8.0",
     "highlight.js": "10.7.3",
+    "qti-xml-core": "git+https://github.com/metyatech/qti-xml-core.git#f96a1ad7ee20dd9a4ae2bb7beb025a3ad8638f94",
     "yaml": "^2.9.0"
   },
   "devDependencies": {

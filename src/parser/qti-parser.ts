@@ -1,5 +1,6 @@
 import { DOMParser, type Element as XmlElement } from '@xmldom/xmldom';
 import hljs from 'highlight.js';
+import { parseAssessmentScoreCap as parseAssessmentScoreCapMarker } from 'qti-xml-core';
 import {
   type ParsedBlank,
   type ParsedAssessment,
@@ -9,6 +10,8 @@ import {
   type TrackQuestionType,
 } from '../types.js';
 import { asArray, getTextContent, parseXml, type ParsedXmlNode } from './xml-parser.js';
+
+const QTI_3_NAMESPACE_URI = 'http://www.imsglobal.org/xsd/imsqtiasi_v3p0';
 
 type XmlRecord = Record<string, unknown>;
 
@@ -614,30 +617,127 @@ function extractChoicesFromXml(
   return choices.length > 0 ? choices : undefined;
 }
 
-function extractRubricFromXml(xml: string, options: { view?: string } = {}): string[] | undefined {
+function extractRubricFromXml(xml: string): string[] | undefined {
   const item = parseOrderedAssessmentItemXml(xml);
   if (item === undefined) {
     return undefined;
   }
 
   const rubric = findOrderedDescendantElements(item.children, 'rubricBlock')
-    .filter((element) => options.view === undefined || hasViewAttribute(element.attrs, options.view))
-    .flatMap((element) => {
-      if (options.view === 'scorer') {
-        const directChildren = element.children
-          .map((node) => getOrderedElement(node))
-          .filter((child): child is OrderedElement => child !== undefined);
-        const rubricParts = directChildren.length > 0
-          ? directChildren.map((child) => normalizePlainRubric(renderOrderedPlainText(child.children)))
-          : [normalizePlainRubric(renderOrderedPlainText(element.children))];
-        return rubricParts;
-      }
-
-      return [serializeOrderedHtml(element.children, createHtmlRenderContext({})).trim()];
-    })
+    .map((element) => serializeOrderedHtml(element.children, createHtmlRenderContext({})).trim())
     .filter((value) => value.length > 0);
 
   return rubric.length > 0 ? rubric : undefined;
+}
+
+function hasScoringExamplesClass(element: OrderedElement): boolean {
+  const className = readStringAttribute(element.attrs, '@_class');
+  return className?.split(/\s+/u).includes('scoring-examples') ?? false;
+}
+
+function extractScorerRubricFromXml(xml: string): {
+  scorerRubric: string[];
+  scorerRubricExamples?: string[][];
+} {
+  const item = parseOrderedAssessmentItemXml(xml);
+  if (item === undefined) {
+    return { scorerRubric: [] };
+  }
+
+  const scorerRubric: string[] = [];
+  const scorerRubricExamples: string[][] = [];
+  for (const block of findOrderedDescendantElements(item.children, 'rubricBlock')
+    .filter((element) => hasViewAttribute(element.attrs, 'scorer'))) {
+    const directChildren = block.children
+      .map((node) => getOrderedElement(node))
+      .filter((element): element is OrderedElement => element !== undefined);
+
+    if (directChildren.length === 0) {
+      const legacyText = normalizePlainRubric(renderOrderedPlainText(block.children));
+      if (legacyText.length > 0) {
+        scorerRubric.push(legacyText);
+        scorerRubricExamples.push([]);
+      }
+      continue;
+    }
+
+    for (let index = 0; index < directChildren.length; index += 1) {
+      const child = directChildren[index]!;
+      if (child.name === 'ul' && hasScoringExamplesClass(child)) {
+        continue;
+      }
+
+      const criterion = normalizePlainRubric(renderOrderedPlainText(child.children));
+      if (criterion.length === 0) {
+        continue;
+      }
+
+      scorerRubric.push(criterion);
+      const next = directChildren[index + 1];
+      if (child.name === 'p' && next?.name === 'ul' && hasScoringExamplesClass(next)) {
+        const examples = findOrderedChildElements(next.children, 'li')
+          .map((listItem) => normalizePlainRubric(renderOrderedPlainText(listItem.children)))
+          .filter((value) => value.length > 0);
+        scorerRubricExamples.push(examples);
+        index += 1;
+      } else {
+        scorerRubricExamples.push([]);
+      }
+    }
+  }
+
+  return scorerRubricExamples.some((examples) => examples.length > 0)
+    ? { scorerRubric, scorerRubricExamples }
+    : { scorerRubric };
+}
+
+function parseAssessmentScoreCap(xml: string): number | undefined {
+  let root: XmlElement | null = null;
+  try {
+    const document = new DOMParser({
+      onError(_level, _message, context) {
+        const partialDocument = (context as unknown as { doc?: Document }).doc;
+        root = (partialDocument?.documentElement as XmlElement | null | undefined) ?? root;
+      },
+    }).parseFromString(xml, 'application/xml');
+    root = document.documentElement as XmlElement | null;
+  } catch {
+    if (root === null) {
+      return undefined;
+    }
+  }
+  if (root === null) {
+    return undefined;
+  }
+
+  const localName = root.localName || root.tagName;
+  if (localName === 'qti-assessment-test') {
+    if (root.namespaceURI !== QTI_3_NAMESPACE_URI) {
+      return undefined;
+    }
+
+    return parseAssessmentScoreCapMarker(xml);
+  }
+
+  if (localName !== 'assessmentTest') {
+    return undefined;
+  }
+
+  for (let index = 0; index < root.childNodes.length; index += 1) {
+    const child = root.childNodes.item(index);
+    if (child?.nodeType === 1) {
+      const element = child as XmlElement;
+      if (
+        (element.localName || element.tagName) === 'outcomeDeclaration' &&
+        element.namespaceURI === root.namespaceURI &&
+        element.getAttribute('identifier') === 'SCORE_CAP'
+      ) {
+        throw new Error('SCORE_CAP is not supported on legacy assessmentTest roots.');
+      }
+    }
+  }
+
+  return undefined;
 }
 
 function extractMaxScore(itemNode: XmlRecord): number | undefined {
@@ -856,10 +956,13 @@ export function parseAssessmentXml(xml: string): ParsedAssessment {
     };
   }).filter((ref) => ref.identifier.length > 0);
 
+  const scoreCap = parseAssessmentScoreCap(xml);
+
   return {
     identifier,
     title: readStringAttribute(assessmentNode, '@_title'),
     timeLimitSeconds: findAssessmentTimeLimitSeconds(assessmentNode),
+    ...(scoreCap === undefined ? {} : { scoreCap }),
     itemRefs,
   };
 }
@@ -906,7 +1009,7 @@ export function parseAssessmentItemXml(xml: string): ParsedQtiItem {
       : [];
   const choices = extractChoicesFromXml(xml, interactionType);
   const rubric = extractRubricFromXml(xml);
-  const scorerRubric = extractRubricFromXml(xml, { view: 'scorer' });
+  const { scorerRubric, scorerRubricExamples } = extractScorerRubricFromXml(xml);
   const feedback = extractFeedbackFromXml(xml);
 
   return {
@@ -919,7 +1022,8 @@ export function parseAssessmentItemXml(xml: string): ParsedQtiItem {
     correctResponses: extractCorrectResponses(itemNode),
     blanks,
     rubric: rubric ?? extractRubric(itemNode),
-    scorerRubric: scorerRubric ?? [],
+    scorerRubric,
+    ...(scorerRubricExamples === undefined ? {} : { scorerRubricExamples }),
     maxScore: extractMaxScore(itemNode),
     feedback: feedback ?? extractFeedback(itemNode),
   };

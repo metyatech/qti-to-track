@@ -21,6 +21,7 @@ export interface ParsedAssessment {
   identifier: string;
   title?: string;
   timeLimitSeconds?: number;
+  scoreCap?: number;
   itemRefs: ParsedAssessmentItemRef[];
 }
 
@@ -48,6 +49,7 @@ export interface ParsedQtiItem {
   blanks: ParsedBlank[];
   rubric: string[];
   scorerRubric: string[];
+  scorerRubricExamples?: string[][];
   maxScore?: number;
   feedback: string[];
 }

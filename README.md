@@ -195,10 +195,17 @@ Question kinds map as follows:
 | `textEntryInteraction` | `2` (fill-in-the-blank) |
 | `extendedTextInteraction` | `3` (free text) |
 
-When an item contains `MAXSCORE` and a scorer rubric, qti-to-track appends the
-scoring information to the bottom of the Track question content because Track
-does not expose dedicated fields for per-question scoring criteria. The footer
-uses a collapsed HTML details block:
+qti-to-track appends available scoring information to the bottom of question
+content because Track does not expose dedicated fields for per-question scoring
+criteria. A `SCORE_CAP` declaration can create a footer on the first question
+even when it has no `MAXSCORE` or scorer rubric. The footer uses a collapsed
+HTML details block. A scorer paragraph immediately followed
+by a direct `<ul class="scoring-examples">` is shown with an indented label and
+example list under that criterion. Examples are guidance, not a complete list
+of acceptable answers. A direct `SCORE_CAP` declaration on a canonical
+`qti-assessment-test` adds an informational assessment cap notice to the footer
+of the first question; it does not change Track's native scoring behavior or
+the rubric's raw maximum.
 
 ```html
 <hr />

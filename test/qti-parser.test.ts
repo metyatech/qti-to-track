@@ -376,6 +376,119 @@ describe('qti-parser', () => {
     expect(parsed.maxScore).toBe(3);
   });
 
+  it('aligns only adjacent marked example lists with direct scorer criteria', () => {
+    const parsed = parseAssessmentItemXml(`
+      <qti-assessment-item identifier="ITEM-EXAMPLES" title="Examples">
+        <qti-item-body>
+          <qti-rubric-block view="candidate"><p>Candidate only</p></qti-rubric-block>
+          <qti-rubric-block view="scorer">
+            <p>[10] 日本語 &amp; &lt;tag&gt; &amp; [10]</p>
+            <ul class="scoring-examples"><li>日本語 &amp; &lt;tag&gt;</li><li>[10]</li><li><code>literal code</code></li></ul>
+            <ul class=" scoring-examples "><li>second adjacent list</li></ul>
+            <p>Criterion two</p>
+            <ul class="scoring-examples-extra"><li>unrelated list</li></ul>
+            <p>Criterion three</p>
+            <ul class="other  scoring-examples"><li>third example</li></ul>
+            <p>Criterion four</p>
+            <ul class="scoring-examples"><li> </li></ul>
+            <ul class="scoring-examples"><li>orphan</li></ul>
+            <p>Criterion five</p>
+            <div><ul class="scoring-examples"><li>nested</li></ul></div>
+            <p>Block boundary criterion</p>
+          </qti-rubric-block>
+          <qti-rubric-block view="scorer"><ul class="scoring-examples"><li>orphan in separate block</li></ul><p>Separate block</p></qti-rubric-block>
+          <qti-extended-text-interaction response-identifier="RESPONSE" />
+        </qti-item-body>
+      </qti-assessment-item>
+    `);
+
+    expect(parsed.scorerRubric).toEqual([
+      '[10] 日本語 & <tag> & [10]',
+      'Criterion two',
+      'unrelated list',
+      'Criterion three',
+      'Criterion four',
+      'Criterion five',
+      'nested',
+      'Block boundary criterion',
+      'Separate block',
+    ]);
+    expect(parsed.scorerRubricExamples).toEqual([
+      ['日本語 & <tag>', '[10]', 'literal code'],
+      [],
+      [],
+      ['third example'],
+      [],
+      [],
+      [],
+      [],
+      [],
+    ]);
+    const content = toTrackPayloads(parseQtiPackageFromXml({
+      assessmentXml: '<assessmentTest identifier="EXAMPLE-TEST"><testPart><assessmentSection><assessmentItemRef identifier="ITEM-EXAMPLES" href="item.xml" /></assessmentSection></testPart></assessmentTest>',
+      itemXmlByIdentifier: { 'ITEM-EXAMPLES': `
+        <qti-assessment-item identifier="ITEM-EXAMPLES" title="Examples">
+          <qti-outcome-declaration identifier="MAXSCORE" cardinality="single" base-type="float"><qti-default-value><qti-value>120</qti-value></qti-default-value></qti-outcome-declaration>
+          <qti-item-body><qti-rubric-block view="scorer">
+            <p>[10] First criterion</p><ul class="scoring-examples"><li>日本語 &amp; &lt;tag&gt;</li><li>[10]</li><li><code>literal code</code></li></ul>
+            <p>[10] Third criterion</p><ul class="scoring-examples"><li>example</li></ul>
+          </qti-rubric-block><qti-extended-text-interaction response-identifier="RESPONSE" /></qti-item-body>
+        </qti-assessment-item>
+      ` },
+    })).questions[0]?.content;
+    expect(content).toContain('<p>[10点] First criterion</p>');
+    expect(content).toContain('<li>具体例（これらに限らない）\n<ul><li>日本語 &amp; &lt;tag&gt;</li><li>[10]</li><li>literal code</li></ul>');
+    expect(content).toContain('<p>[10点] Third criterion</p>');
+    expect(content).not.toContain('[10点]</li>');
+    expect(content).not.toContain('second adjacent list');
+    expect(content).not.toContain('orphan in separate block');
+  });
+
+  it('keeps scorer examples absent for empty or unmarked lists and preserves legacy rubric shape', () => {
+    const legacy = parseAssessmentItemXml('<assessmentItem identifier="LEGACY" title="Legacy"><itemBody><p>Prompt</p><rubricBlock view="scorer"><p>Criterion</p><ul><li>ordinary scorer text</li></ul></rubricBlock><extendedTextInteraction responseIdentifier="RESPONSE" /></itemBody></assessmentItem>');
+    const markedEmpty = parseAssessmentItemXml('<assessmentItem identifier="EMPTY" title="Empty"><itemBody><p>Prompt</p><rubricBlock view="scorer"><p>Criterion</p><ul class="scoring-examples"><li> </li></ul></rubricBlock><extendedTextInteraction responseIdentifier="RESPONSE" /></itemBody></assessmentItem>');
+
+    expect(legacy.scorerRubric).toEqual(['Criterion', 'ordinary scorer text']);
+    expect(legacy.scorerRubricExamples).toBeUndefined();
+    expect(markedEmpty.scorerRubric).toEqual(['Criterion']);
+    expect(markedEmpty.scorerRubricExamples).toBeUndefined();
+  });
+
+  it('reads canonical assessment score caps and rejects invalid or legacy markers', () => {
+    const canonical = (marker: string) => `<qti-assessment-test xmlns="http://www.imsglobal.org/xsd/imsqtiasi_v3p0" identifier="CAP"><qti-outcome-declaration identifier="SCORE_CAP" cardinality="single" base-type="float"><qti-default-value><qti-value>${marker}</qti-value></qti-default-value></qti-outcome-declaration><qti-test-part><qti-assessment-section><qti-assessment-item-ref identifier="ITEM" href="item.xml" /></qti-assessment-section></qti-test-part></qti-assessment-test>`;
+    expect(parseAssessmentXml(canonical('80')).scoreCap).toBe(80);
+    expect(parseAssessmentXml(canonical('80').replace('http://www.imsglobal.org/xsd/imsqtiasi_v3p0', 'urn:foreign')).scoreCap).toBeUndefined();
+    expect(parseAssessmentXml(canonical('80').replace(' xmlns="http://www.imsglobal.org/xsd/imsqtiasi_v3p0"', '')).scoreCap).toBeUndefined();
+    for (const invalid of ['0', '-1', '1.5', '9007199254740992', 'NaN', 'Infinity']) {
+      expect(() => parseAssessmentXml(canonical(invalid))).toThrow(/SCORE_CAP/);
+    }
+    expect(() => parseAssessmentXml(canonical('80').replace('cardinality="single"', 'cardinality="multiple"'))).toThrow(/SCORE_CAP/);
+    expect(() => parseAssessmentXml(canonical('80').replace('base-type="float"', 'base-type="integer"'))).toThrow(/SCORE_CAP/);
+    expect(() => parseAssessmentXml(canonical('80').replace('</qti-outcome-declaration>', '</qti-outcome-declaration><qti-outcome-declaration identifier="SCORE_CAP" cardinality="single" base-type="float"><qti-default-value><qti-value>60</qti-value></qti-default-value></qti-outcome-declaration>'))).toThrow(/SCORE_CAP/);
+    const validDefault = '<qti-default-value><qti-value>80</qti-value></qti-default-value>';
+    const malformedMarkers = [
+      canonical('80').replace(validDefault, ''),
+      canonical('80').replace(validDefault, '<qti-default-value />'),
+      canonical('80').replace(validDefault, '<qti-default-value><qti-value>80</qti-value><qti-value>90</qti-value></qti-default-value>'),
+      canonical('80').replace('<qti-value>80</qti-value>', '<qti-value><qti-p>80</qti-p></qti-value>'),
+      canonical('80').replace(validDefault, '<qti-default-value><qti-value>80</qti-value>extra</qti-default-value>'),
+    ];
+    for (const malformed of malformedMarkers) {
+      expect(() => parseAssessmentXml(malformed)).toThrow(/SCORE_CAP/);
+    }
+    const legacyAssessment = parseAssessmentXml('<assessmentTest identifier="LEGACY"><testPart><assessmentSection><assessmentItemRef identifier="ITEM" href="item.xml" /></assessmentSection></testPart></assessmentTest>');
+    expect(legacyAssessment).toStrictEqual({
+      identifier: 'LEGACY',
+      title: undefined,
+      timeLimitSeconds: undefined,
+      itemRefs: [{ identifier: 'ITEM', href: 'item.xml' }],
+    });
+    expect(() => parseAssessmentXml('<assessmentTest identifier="LEGACY"><outcomeDeclaration identifier="SCORE_CAP" cardinality="single" baseType="float"><defaultValue><value>80</value></defaultValue></outcomeDeclaration><testPart /></assessmentTest>')).toThrow(/SCORE_CAP/);
+    expect(parseAssessmentXml('<assessmentTest xmlns="urn:legacy" xmlns:foreign="urn:foreign" identifier="LEGACY"><foreign:outcomeDeclaration identifier="SCORE_CAP" cardinality="single" baseType="float"><foreign:defaultValue><foreign:value>80</foreign:value></foreign:defaultValue></foreign:outcomeDeclaration><testPart /></assessmentTest>').scoreCap).toBeUndefined();
+    expect(parseAssessmentXml('<qti-assessment-test xmlns="http://www.imsglobal.org/xsd/imsqtiasi_v3p0" identifier="NO-CAP"><qti-outcome-declaration identifier="MAXSCORE" cardinality="single" base-type="float"><qti-default-value><qti-value>120</qti-value></qti-default-value></qti-outcome-declaration><qti-test-part /></qti-assessment-test>').scoreCap).toBeUndefined();
+    expect(parseAssessmentXml('<qti-assessment-test xmlns="http://www.imsglobal.org/xsd/imsqtiasi_v3p0" xmlns:foreign="urn:foreign" identifier="IGNORE"><qti-test-part><qti-outcome-declaration identifier="SCORE_CAP" cardinality="single" base-type="float"><qti-default-value><qti-value>50</qti-value></qti-default-value></qti-outcome-declaration></qti-test-part><foreign:qti-outcome-declaration identifier="SCORE_CAP" cardinality="single" base-type="float"><foreign:qti-default-value><foreign:qti-value>40</foreign:qti-value></foreign:qti-default-value></foreign:qti-outcome-declaration><!-- <qti-outcome-declaration identifier="SCORE_CAP" /> --></qti-assessment-test>').scoreCap).toBeUndefined();
+  });
+
   it('preserves regex text-entry declarations and returns the correct Track interaction type', () => {
     const parsed = parseAssessmentItemXml(`
       <qti-assessment-item identifier="ITEM-REGEX" title="Regex Blank">
