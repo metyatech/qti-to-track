@@ -23,6 +23,10 @@ Text-only `pre`/`code` blocks are pre-highlighted at this Track boundary with th
 - Node.js 20+
 - A QTI 3.0 package directory containing canonical HTML presentation content
 
+## Dependency security
+
+The lockfile retains `fast-xml-parser@5.8.0` with one accepted Low finding, [GHSA-474x-hrwr-fgx4](https://github.com/NaturalIntelligence/fast-xml-parser/security/advisories/GHSA-474x-hrwr-fgx4). The advisory affects versions through 5.11.2 when the non-default `stopNodes` option is enabled; crafted unterminated stop-node content can cause quadratic CPU scanning. This project does not set `stopNodes`, and v5.8.0 defaults it to `[]`. The fixed 5.12.0 release requires `@nodable/entities` 3.x, while this parser subtree uses 2.x, so the update preserves the existing subtree. Reassess if `stopNodes` is introduced or a compatible fix becomes available.
+
 ## Installation
 
 ```sh
